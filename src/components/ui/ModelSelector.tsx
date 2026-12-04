@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
 
 interface ModelConfig {
-  provider: "ollama" | "gemini";
+  provider: "ollama" | "gemini" | "openrouter";
   model: string;
   isOllama: boolean;
 }
 
 interface ModelSelectorProps {
-  onModelChange?: (provider: "ollama" | "gemini", model: string) => void;
+  onModelChange?: (provider: "ollama" | "gemini" | "openrouter", model: string) => void;
   onChatOpen?: () => void;
 }
 
@@ -17,8 +17,10 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onModelChange, onChatOpen
   const [isLoading, setIsLoading] = useState(true);
   const [connectionStatus, setConnectionStatus] = useState<'testing' | 'success' | 'error' | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const [openRouterApiKey, setOpenRouterApiKey] = useState('');
+  const [openRouterModel, setOpenRouterModel] = useState('');
   const [geminiApiKey, setGeminiApiKey] = useState('');
-  const [selectedProvider, setSelectedProvider] = useState<"ollama" | "gemini">("gemini");
+  const [selectedProvider, setSelectedProvider] = useState<"ollama" | "gemini" | "openrouter">("gemini");
   const [selectedOllamaModel, setSelectedOllamaModel] = useState<string>("");
   const [ollamaUrl, setOllamaUrl] = useState<string>("http://localhost:11434");
 
@@ -36,7 +38,10 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onModelChange, onChatOpen
       if (config.isOllama) {
         setSelectedOllamaModel(config.model);
         await loadOllamaModels();
+      } else if (config.provider === 'openrouter') {
+        setOpenRouterModel(config.model);
       }
+      return config;
     } catch (error) {
       console.error('Error loading current config:', error);
     } finally {
@@ -80,14 +85,17 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onModelChange, onChatOpen
       
       if (selectedProvider === 'ollama') {
         result = await window.electronAPI.switchToOllama(selectedOllamaModel, ollamaUrl);
+      } else if (selectedProvider === 'openrouter') {
+        result = await window.electronAPI.switchToOpenRouter(openRouterApiKey, openRouterModel);
       } else {
         result = await window.electronAPI.switchToGemini(geminiApiKey || undefined);
       }
 
       if (result.success) {
-        await loadCurrentConfig();
-        setConnectionStatus('success');
-        onModelChange?.(selectedProvider, selectedProvider === 'ollama' ? selectedOllamaModel : 'gemini-2.0-flash');
+        setOpenRouterApiKey('');
+        const config = await loadCurrentConfig();
+        setConnectionStatus(selectedProvider === 'openrouter' ? null : 'success');
+        if (config) onModelChange?.(config.provider, config.model);
         // Auto-open chat window after successful model change
         setTimeout(() => {
           onChatOpen?.();
@@ -159,6 +167,16 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onModelChange, onChatOpen
             ☁️ Gemini (Cloud)
           </button>
           <button
+            onClick={() => setSelectedProvider('openrouter')}
+            className={`flex-1 px-3 py-2 rounded text-xs transition-all ${
+              selectedProvider === 'openrouter'
+                ? 'bg-blue-500 text-white shadow-md'
+                : 'bg-white/40 text-gray-700 hover:bg-white/60'
+            }`}
+          >
+            ☁️ OpenRouter
+          </button>
+          <button
             onClick={() => setSelectedProvider('ollama')}
             className={`flex-1 px-3 py-2 rounded text-xs transition-all ${
               selectedProvider === 'ollama'
@@ -181,6 +199,30 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onModelChange, onChatOpen
             value={geminiApiKey}
             onChange={(e) => setGeminiApiKey(e.target.value)}
             className="w-full px-3 py-2 text-xs bg-white/40 border border-white/60 rounded focus:outline-none focus:ring-2 focus:ring-blue-400/60"
+          />
+        </div>
+      ) : selectedProvider === 'openrouter' ? (
+        <div className="space-y-2">
+          <label htmlFor="openrouter-key" className="text-xs font-medium text-gray-700">
+            OpenRouter API Key (optional if already set)
+          </label>
+          <input
+            id="openrouter-key"
+            type="password"
+            value={openRouterApiKey}
+            onChange={(e) => setOpenRouterApiKey(e.target.value)}
+            className="w-full px-3 py-2 text-xs bg-white/40 border border-white/60 rounded"
+          />
+          <label htmlFor="openrouter-model" className="text-xs font-medium text-gray-700">
+            OpenRouter Model ID
+          </label>
+          <input
+            id="openrouter-model"
+            type="text"
+            placeholder="Leave blank to use the configured model"
+            value={openRouterModel}
+            onChange={(e) => setOpenRouterModel(e.target.value)}
+            className="w-full px-3 py-2 text-xs bg-white/40 border border-white/60 rounded"
           />
         </div>
       ) : (

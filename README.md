@@ -11,8 +11,7 @@ If you’re looking for a hosted desktop recording API, consider checking out [R
 ### Prerequisites
 - Make sure you have Node.js installed on your computer
 - Git installed on your computer  
-- **Either** a Gemini API key (get it from [Google AI Studio](https://makersuite.google.com/app/apikey))
-- **Or** Ollama installed locally for private LLM usage (recommended for privacy)
+- One AI provider: an [OpenRouter API key](https://openrouter.ai/settings/keys), a [Gemini API key](https://makersuite.google.com/app/apikey), or a local Ollama installation
 
 ### Installation Steps
 
@@ -35,6 +34,12 @@ npm install
 3. Set up environment variables:
    - Create a file named `.env` in the root folder
    
+   **For OpenRouter (Cloud AI):**
+   ```env
+   OPENROUTER_API_KEY=your_api_key_here
+   OPENROUTER_MODEL=google/gemini-3.1-flash-lite
+   ```
+
    **For Gemini (Cloud AI):**
    ```env
    GEMINI_API_KEY=your_api_key_here
@@ -81,6 +86,12 @@ The built app will be in the `release` folder.
 1. Install Ollama from [ollama.ai](https://ollama.ai)
 2. Pull a model: `ollama pull llama3.2`
 3. Set environment variables as shown above
+
+### OpenRouter
+
+Set `OPENROUTER_API_KEY` in `.env` to start with OpenRouter. If `USE_OLLAMA=true`, the app starts with Ollama instead. You can also select **OpenRouter** in **AI Model Selection**, enter a key and model ID, then select **Apply Changes** and **Test**. Changes from the picker apply to the current session.
+
+`OPENROUTER_MODEL` is optional and defaults to `google/gemini-3.1-flash-lite`. Choose a model with image input for screenshot analysis and audio input for recordings. [OpenRouter model catalog](https://openrouter.ai/models)
 
 ### Google Gemini
 **Pros:**
@@ -253,6 +264,8 @@ This project welcomes contributions! While I have limited time for active mainte
 - 📚 Documentation and tutorial improvements
 - 🌍 Translations and internationalization
 - 🎨 UI/UX enhancements
+
+Run `npm run build` before opening a pull request. It type-checks and builds both the renderer and Electron main process. Use `npm start` to test the desktop app, and describe the flows you checked in your pull request.
 
 For commercial integrations or custom development, reach out on [Twitter](https://x.com/prathitjoshi_)
 

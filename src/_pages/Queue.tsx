@@ -203,7 +203,7 @@ const Queue: React.FC<QueueProps> = ({ setView }) => {
     setIsSettingsOpen(!isSettingsOpen)
   }
 
-  const handleModelChange = (provider: "ollama" | "gemini", model: string) => {
+  const handleModelChange = (provider: "ollama" | "gemini" | "openrouter", model: string) => {
     setCurrentModel({ provider, model })
     // Update chat messages to reflect the model change
     const modelName = provider === "ollama" ? model : "Gemini 3 Pro"

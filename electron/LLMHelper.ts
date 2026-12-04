@@ -1,5 +1,17 @@
 import { GoogleGenerativeAI, GenerativeModel } from "@google/generative-ai"
 import fs from "fs"
+import { extname } from "path"
+
+interface OpenRouterConfig {
+  apiKey: string
+  model?: string
+}
+
+interface InlinePart {
+  inlineData: { data: string; mimeType: string }
+}
+
+const DEFAULT_OPENROUTER_MODEL = "google/gemini-3.1-flash-lite"
 
 interface OllamaResponse {
   response: string
@@ -9,27 +21,94 @@ interface OllamaResponse {
 export class LLMHelper {
   private model: GenerativeModel | null = null
   private readonly systemPrompt = `You are Wingman AI, a helpful, proactive assistant for any kind of problem or situation (not just coding). For any user input, analyze the situation, provide a clear problem statement, relevant context, and suggest several possible responses or actions the user could take next. Always explain your reasoning. Present your suggestions as a list of options or next steps.`
-  private useOllama: boolean = false
+  private provider: "ollama" | "gemini" | "openrouter" = "gemini"
+  private openRouterApiKey?: string
+  private openRouterModel = DEFAULT_OPENROUTER_MODEL
   private ollamaModel: string = "llama3.2"
   private ollamaUrl: string = "http://localhost:11434"
 
-  constructor(apiKey?: string, useOllama: boolean = false, ollamaModel?: string, ollamaUrl?: string) {
-    this.useOllama = useOllama
+  constructor(apiKey?: string, useOllama: boolean = false, ollamaModel?: string, ollamaUrl?: string, openRouter?: OpenRouterConfig) {
+    if (!useOllama && apiKey) {
+      const genAI = new GoogleGenerativeAI(apiKey)
+      this.model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" })
+    }
     
+    this.openRouterApiKey = openRouter?.apiKey.trim()
+    this.openRouterModel = openRouter?.model?.trim() || DEFAULT_OPENROUTER_MODEL
+
     if (useOllama) {
+      this.provider = "ollama"
       this.ollamaUrl = ollamaUrl || "http://localhost:11434"
       this.ollamaModel = ollamaModel || "gemma:latest" // Default fallback
       console.log(`[LLMHelper] Using Ollama with model: ${this.ollamaModel}`)
       
       // Auto-detect and use first available model if specified model doesn't exist
       this.initializeOllamaModel()
-    } else if (apiKey) {
-      const genAI = new GoogleGenerativeAI(apiKey)
-      this.model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" })
-      console.log("[LLMHelper] Using Google Gemini")
-    } else {
-      throw new Error("Either provide Gemini API key or enable Ollama mode")
+    } else if (openRouter) {
+      this.switchToOpenRouter()
+    } else if (!this.model) {
+      throw new Error("Set OPENROUTER_API_KEY, GEMINI_API_KEY, or USE_OLLAMA=true")
     }
+  }
+
+  private async generateText(prompt: string, parts: InlinePart[] = []): Promise<string> {
+    if (this.provider === "openrouter") {
+      return this.callOpenRouter(prompt, parts)
+    }
+
+    if (!this.model) {
+      throw new Error("No Gemini model configured")
+    }
+
+    const result = await this.model.generateContent(parts.length ? [prompt, ...parts] : prompt)
+    return (await result.response).text()
+  }
+
+  private async callOpenRouter(prompt: string, parts: InlinePart[]): Promise<string> {
+    const media = parts.map(({ inlineData: { data, mimeType } }) => {
+      if (mimeType.startsWith("image/")) {
+        return { type: "image_url", image_url: { url: `data:${mimeType};base64,${data}` } }
+      }
+
+      const format = mimeType.split(";")[0].split("/")[1]
+      if (!["mp3", "mpeg", "wav", "x-wav"].includes(format)) {
+        throw new Error(`OpenRouter audio requires WAV or MP3 (received ${mimeType})`)
+      }
+      return {
+        type: "input_audio",
+        input_audio: { data, format: format === "mpeg" ? "mp3" : format === "x-wav" ? "wav" : format }
+      }
+    })
+
+    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.openRouterApiKey}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: this.openRouterModel,
+        messages: [{
+          role: "user",
+          content: media.length ? [{ type: "text", text: prompt }, ...media] : prompt
+        }]
+      })
+    })
+
+    const result = await response.json().catch((): null => null) as {
+      error?: { message?: string }
+      choices?: { message?: { content?: string }; error?: { message?: string } }[]
+    } | null
+    const choice = result?.choices?.[0]
+    const error = result?.error || choice?.error
+    if (!response.ok || error) {
+      throw new Error(`OpenRouter API error: ${error?.message || response.status}`)
+    }
+    const text = choice?.message?.content
+    if (typeof text !== "string" || !text.trim()) {
+      throw new Error("Empty response from OpenRouter")
+    }
+    return text
   }
 
   private async fileToGenerativePart(imagePath: string) {
@@ -44,7 +123,7 @@ export class LLMHelper {
 
   private cleanJsonResponse(text: string): string {
     // Remove markdown code block syntax if present
-    text = text.replace(/^```(?:json)?\n/, '').replace(/\n```$/, '');
+    text = text.trim().replace(/^```(?:json)?\n/, '').replace(/\n```$/, '');
     // Remove any leading/trailing whitespace
     text = text.trim();
     return text;
@@ -132,9 +211,7 @@ export class LLMHelper {
   "reasoning": "Explanation of why these suggestions are appropriate."
 }\nImportant: Return ONLY the JSON object, without any markdown formatting or code blocks.`
 
-      const result = await this.model.generateContent([prompt, ...imageParts])
-      const response = await result.response
-      const text = this.cleanJsonResponse(response.text())
+      const text = this.cleanJsonResponse(await this.generateText(prompt, imageParts))
       return JSON.parse(text)
     } catch (error) {
       console.error("Error extracting problem from images:", error)
@@ -153,12 +230,8 @@ export class LLMHelper {
   }
 }\nImportant: Return ONLY the JSON object, without any markdown formatting or code blocks.`
 
-    console.log("[LLMHelper] Calling Gemini LLM for solution...");
     try {
-      const result = await this.model.generateContent(prompt)
-      console.log("[LLMHelper] Gemini LLM returned result.");
-      const response = await result.response
-      const text = this.cleanJsonResponse(response.text())
+      const text = this.cleanJsonResponse(await this.generateText(prompt))
       const parsed = JSON.parse(text)
       console.log("[LLMHelper] Parsed LLM response:", parsed)
       return parsed
@@ -182,9 +255,7 @@ export class LLMHelper {
   }
 }\nImportant: Return ONLY the JSON object, without any markdown formatting or code blocks.`
 
-      const result = await this.model.generateContent([prompt, ...imageParts])
-      const response = await result.response
-      const text = this.cleanJsonResponse(response.text())
+      const text = this.cleanJsonResponse(await this.generateText(prompt, imageParts))
       const parsed = JSON.parse(text)
       console.log("[LLMHelper] Parsed debug LLM response:", parsed)
       return parsed
@@ -200,13 +271,11 @@ export class LLMHelper {
       const audioPart = {
         inlineData: {
           data: audioData.toString("base64"),
-          mimeType: "audio/mp3"
+          mimeType: extname(audioPath).toLowerCase() === ".wav" ? "audio/wav" : "audio/mp3"
         }
       };
       const prompt = `${this.systemPrompt}\n\nDescribe this audio clip in a short, concise answer. In addition to your main answer, suggest several possible actions or responses the user could take next based on the audio. Do not return a structured JSON object, just answer naturally as you would to a user.`;
-      const result = await this.model.generateContent([prompt, audioPart]);
-      const response = await result.response;
-      const text = response.text();
+      const text = await this.generateText(prompt, [audioPart]);
       return { text, timestamp: Date.now() };
     } catch (error) {
       console.error("Error analyzing audio file:", error);
@@ -223,9 +292,7 @@ export class LLMHelper {
         }
       };
       const prompt = `${this.systemPrompt}\n\nDescribe this audio clip in a short, concise answer. In addition to your main answer, suggest several possible actions or responses the user could take next based on the audio. Do not return a structured JSON object, just answer naturally as you would to a user and be concise.`;
-      const result = await this.model.generateContent([prompt, audioPart]);
-      const response = await result.response;
-      const text = response.text();
+      const text = await this.generateText(prompt, [audioPart]);
       return { text, timestamp: Date.now() };
     } catch (error) {
       console.error("Error analyzing audio from base64:", error);
@@ -243,9 +310,7 @@ export class LLMHelper {
         }
       };
       const prompt = `${this.systemPrompt}\n\nDescribe the content of this image in a short, concise answer. In addition to your main answer, suggest several possible actions or responses the user could take next based on the image. Do not return a structured JSON object, just answer naturally as you would to a user. Be concise and brief.`;
-      const result = await this.model.generateContent([prompt, imagePart]);
-      const response = await result.response;
-      const text = response.text();
+      const text = await this.generateText(prompt, [imagePart]);
       return { text, timestamp: Date.now() };
     } catch (error) {
       console.error("Error analyzing image file:", error);
@@ -255,15 +320,7 @@ export class LLMHelper {
 
   public async chatWithGemini(message: string): Promise<string> {
     try {
-      if (this.useOllama) {
-        return this.callOllama(message);
-      } else if (this.model) {
-        const result = await this.model.generateContent(message);
-        const response = await result.response;
-        return response.text();
-      } else {
-        throw new Error("No LLM provider configured");
-      }
+      return await (this.isUsingOllama() ? this.callOllama(message) : this.generateText(message));
     } catch (error) {
       console.error("[LLMHelper] Error in chatWithGemini:", error);
       throw error;
@@ -275,11 +332,11 @@ export class LLMHelper {
   }
 
   public isUsingOllama(): boolean {
-    return this.useOllama;
+    return this.provider === "ollama";
   }
 
   public async getOllamaModels(): Promise<string[]> {
-    if (!this.useOllama) return [];
+    if (!this.isUsingOllama()) return [];
     
     try {
       const response = await fetch(`${this.ollamaUrl}/api/tags`);
@@ -293,16 +350,17 @@ export class LLMHelper {
     }
   }
 
-  public getCurrentProvider(): "ollama" | "gemini" {
-    return this.useOllama ? "ollama" : "gemini";
+  public getCurrentProvider() {
+    return this.provider;
   }
 
   public getCurrentModel(): string {
-    return this.useOllama ? this.ollamaModel : "gemini-2.0-flash";
+    if (this.isUsingOllama()) return this.ollamaModel;
+    return this.provider === "openrouter" ? this.openRouterModel : "gemini-2.0-flash";
   }
 
   public async switchToOllama(model?: string, url?: string): Promise<void> {
-    this.useOllama = true;
+    this.provider = "ollama";
     if (url) this.ollamaUrl = url;
     
     if (model) {
@@ -325,34 +383,28 @@ export class LLMHelper {
       throw new Error("No Gemini API key provided and no existing model instance");
     }
     
-    this.useOllama = false;
+    this.provider = "gemini";
     console.log("[LLMHelper] Switched to Gemini");
+  }
+
+  public switchToOpenRouter(apiKey?: string, model?: string): void {
+    const nextApiKey = apiKey?.trim() || this.openRouterApiKey || process.env.OPENROUTER_API_KEY?.trim()
+    if (!nextApiKey) {
+      throw new Error("Enter an OpenRouter API key or set OPENROUTER_API_KEY")
+    }
+
+    this.openRouterApiKey = nextApiKey
+    this.openRouterModel = model?.trim() || this.openRouterModel
+    this.provider = "openrouter"
   }
 
   public async testConnection(): Promise<{ success: boolean; error?: string }> {
     try {
-      if (this.useOllama) {
-        const available = await this.checkOllamaAvailable();
-        if (!available) {
-          return { success: false, error: `Ollama not available at ${this.ollamaUrl}` };
-        }
-        // Test with a simple prompt
-        await this.callOllama("Hello");
-        return { success: true };
-      } else {
-        if (!this.model) {
-          return { success: false, error: "No Gemini model configured" };
-        }
-        // Test with a simple prompt
-        const result = await this.model.generateContent("Hello");
-        const response = await result.response;
-        const text = response.text(); // Ensure the response is valid
-        if (text) {
-          return { success: true };
-        } else {
-          return { success: false, error: "Empty response from Gemini" };
-        }
+      if (this.isUsingOllama() && !(await this.checkOllamaAvailable())) {
+        return { success: false, error: `Ollama not available at ${this.ollamaUrl}` };
       }
+      const text = await this.chat("Hello");
+      return text ? { success: true } : { success: false, error: `Empty response from ${this.provider}` };
     } catch (error) {
       return { success: false, error: error.message };
     }

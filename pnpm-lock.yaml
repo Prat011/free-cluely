@@ -32,6 +32,9 @@ importers:
       diff:
         specifier: ^7.0.0
         version: 7.0.0
+      dotenv:
+        specifier: ^16.5.0
+        version: 16.5.0
       form-data:
         specifier: ^4.0.1
         version: 4.0.2
