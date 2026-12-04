@@ -105,7 +105,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   ipcMain.handle("gemini-chat", async (event, message: string) => {
     try {
-      const result = await appState.processingHelper.getLLMHelper().chatWithGemini(message);
+      const result = await appState.processingHelper.getLLMHelper().chat(message);
       return result;
     } catch (error: any) {
       console.error("Error in gemini-chat handler:", error);
@@ -182,6 +182,15 @@ export function initializeIpcHandlers(appState: AppState): void {
       return { success: true };
     } catch (error: any) {
       console.error("Error switching to Gemini:", error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle("switch-to-openrouter", (_, apiKey?: string, model?: string) => {
+    try {
+      appState.processingHelper.getLLMHelper().switchToOpenRouter(apiKey, model);
+      return { success: true };
+    } catch (error) {
       return { success: false, error: error.message };
     }
   });

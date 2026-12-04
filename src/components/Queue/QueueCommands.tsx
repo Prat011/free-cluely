@@ -1,3 +1,4 @@
+import { analyzeRecording } from "../../lib/analyzeRecording"
 import React, { useState, useEffect, useRef } from "react"
 import { IoLogOutOutline } from "react-icons/io5"
 import { Dialog, DialogContent, DialogClose } from "../ui/dialog"
@@ -49,17 +50,12 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
         recorder.onstop = async () => {
           const blob = new Blob(chunks.current, { type: chunks.current[0]?.type || 'audio/webm' })
           chunks.current = []
-          const reader = new FileReader()
-          reader.onloadend = async () => {
-            const base64Data = (reader.result as string).split(',')[1]
-            try {
-              const result = await window.electronAPI.analyzeAudioFromBase64(base64Data, blob.type)
-              setAudioResult(result.text)
-            } catch (err) {
-              setAudioResult('Audio analysis failed.')
-            }
+          try {
+            const result = await analyzeRecording(blob)
+            setAudioResult(result.text)
+          } catch (err) {
+            setAudioResult('Audio analysis failed.')
           }
-          reader.readAsDataURL(blob)
         }
         setMediaRecorder(recorder)
         recorder.start()

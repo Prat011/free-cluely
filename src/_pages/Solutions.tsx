@@ -1,4 +1,5 @@
 // Solutions.tsx
+import { analyzeRecording } from "../lib/analyzeRecording"
 import React, { useState, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "react-query"
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
@@ -268,23 +269,13 @@ const Solutions: React.FC<SolutionsProps> = ({ setView }) => {
           mediaRecorder.onstop = async () => {
             setAudioRecording(false)
             const blob = new Blob(chunks, { type: chunks[0]?.type || 'audio/webm' })
-            const reader = new FileReader()
-            reader.onloadend = async () => {
-              const base64Data = (reader.result as string).split(',')[1]
-              // Send audio to Gemini for analysis
-              try {
-                const result = await window.electronAPI.analyzeAudioFromBase64(
-                  base64Data,
-                  blob.type
-                )
-                // Store result in react-query cache
-                queryClient.setQueryData(["audio_result"], result)
-                setAudioResult(result)
-              } catch (err) {
-                console.error('Audio analysis failed:', err)
-              }
+            try {
+              const result = await analyzeRecording(blob)
+              queryClient.setQueryData(["audio_result"], result)
+              setAudioResult(result)
+            } catch (err) {
+              console.error('Audio analysis failed:', err)
             }
-            reader.readAsDataURL(blob)
           }
         } catch (err) {
           console.error('Audio recording error:', err)
